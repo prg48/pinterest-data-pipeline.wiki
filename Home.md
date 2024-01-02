@@ -57,7 +57,44 @@ The raw data from the Topic bucket undergoes an initial transformation and is st
 * **Transformed delta tables bucket**:
 This bucket is the final storage point for proecssed data. It contains data that has been further refined and transformed from the **Raw delta tables** bucket. The transformation processes are carried out by specific notebooks: [clean_df_geo.ipynb](https://github.com/prg48/pinterest-data-pipeline/blob/main/databricks-notebooks/batch-processing/clean_df_geo.ipynb) for geo data, [clean_df_pin.ipynb](https://github.com/prg48/pinterest-data-pipeline/blob/main/databricks-notebooks/batch-processing/clean_df_pin.ipynb) for pin data, and [clean_df_user.ipynb](https://github.com/prg48/pinterest-data-pipeline/blob/main/databricks-notebooks/batch-processing/clean_df_user.ipynb) for user data. Post-transformation, the data is stored back in **delta table parquet** format, segregated into **geo**, **pin**, and **user** sub-buckets. This bucket is optimized for end-user queries, offering processed and query-ready data for various analytical purposes.
 
+#### MWAA orchestration
+The Managed Workflow for Apache Airflow (MWAA) represents the final layer in our data pipeline, tasked with orchestrating both the initial and final transformations of data. It handles the transformation of data from the **Topics bucket** and subsequently from the **Raw delta tables bucket**.
 
+The orchestration process is implemented in **Airflow**, with the detailed implementation available in [batch_processing_dag.py](https://github.com/prg48/pinterest-data-pipeline/blob/main/mwaa-orchestration-tf/dags/batch_processing_dag.py) script. 
+
+Within this orchestration framework, five key notebooks hosted in **Databricks** leverage the **Spark** processing framework:
+
+* **mount_s3_storage**: 
+Initiated by the **mount_s3_storage** task in MWAA, this notebook loads the **AWS client id** and **client secret** stored in databricks secrets and mounts the S3 storage. The implementation is found in [mount_s3_storage.ipynb](https://github.com/prg48/pinterest-data-pipeline/blob/main/databricks-notebooks/batch-processing/mount_s3_storage.ipynb).
+
+* **load_data_from_S3_and_save_as_delta_tables** : 
+Initiated by the **load_data_from_S3_and_save_as_delta_tables** task in MWAA, this notebook loads data from the **Topics bucket**, transforms it into **delta format**, and stores the transformed data in the **Raw delta tables bucket**. The implementation is found in [load_data_from_S3_and_save_as_delta_tables.ipynb](https://github.com/prg48/pinterest-data-pipeline/blob/main/databricks-notebooks/batch-processing/load_data_from_S3_and_save_as_delta_tables.ipynb).
+
+* **clean_df_geo**:
+    Triggered by the **clean_geo_data_and_save_as_delta_table** task in MWAA, this notebook processes **geo** data from the **Raw delta tables bucket**. The transformations include:
+        * Combining latitude and longitude into a single struct column.
+        * Converting the timestamp column to the timestamp data type.
+        * Reordering columns
+
+    The transformed data is then saved in the **Transformed delta tables bucket** under the **geo** sub-bucket. See [clean_df_geo.ipynb](https://github.com/prg48/pinterest-data-pipeline/blob/main/databricks-notebooks/batch-processing/clean_df_geo.ipynb) for details.
+
+* **clean_df_pin**:
+    The **clean_pin_data_and_save_as_delta_table** task in MWAA initiates this notebook to transform **pin** data. Key transformations include:
+        * Replacing empty strings and irrelevant values with null.
+        * Converting the follower_count column from numerical abbreviation to numeric string form, then to an integer.
+        * Renaming the index column to ind.
+
+    Post-transformation, data is stored in the **Transformed delta tables bucket** under the **pin** sub-bucket. Implementation details are in [clean_df_pin.ipynb](https://github.com/prg48/pinterest-data-pipeline/blob/main/databricks-notebooks/batch-processing/clean_df_pin.ipynb).
+
+* **clean_df_user**:
+    Initiated by the **clean_user_data_and_save_as_delta_table** task, this notebook processes **user** data with transformations such as:
+        * Merging first_name and last_name into a new column, user_name.
+        * Dropping the original first_name and last_name columns.
+        * Converting the date_joined column to timestamp format.
+
+    The final output is saved in the **Transformed delta tables bucket** in the **user** sub-bucket. Refer to [clean_df_user.ipynb](https://github.com/prg48/pinterest-data-pipeline/blob/main/databricks-notebooks/batch-processing/clean_df_user.ipynb) for the notebook.
+
+These notebooks are orchestrated in MWAA using the [DatabricksSubmitRunOperator](https://airflow.apache.org/docs/apache-airflow-providers-databricks/stable/operators/submit_run.html).
 
 ### References
 * [Kafka REST proxy API documentation](https://docs.confluent.io/platform/current/kafka-rest/api.html)
