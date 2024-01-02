@@ -1,6 +1,10 @@
 # Exploring the Pinterest Data Pipeline
 
-## Table of Contents
+Welcome to the wiki for the Pinterest Data Pipeline Project! This resource provides the description for the **batch-processing** and **stream-processing** data pipelines; each divided in different layers to better understand it. Furthermore, we also look into some **queries** ran on the cleaned data at the end of the pipeline. 
+
+| ![pinterest data pipeline architecture](https://github.com/prg48/pinterest-data-pipeline/blob/main/images/pinterest_architecture.jpeg) |
+| :------------------------------------------------: |
+| pinterest data pipeline architecture                              |
 
 ### Batch-processing
 
