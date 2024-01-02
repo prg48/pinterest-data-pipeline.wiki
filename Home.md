@@ -96,6 +96,183 @@ Initiated by the **load_data_from_S3_and_save_as_delta_tables** task in MWAA, th
 
 These notebooks are orchestrated in MWAA using the [DatabricksSubmitRunOperator](https://airflow.apache.org/docs/apache-airflow-providers-databricks/stable/operators/submit_run.html).
 
+### Stream-processing
+The stream-processing pipeline in the project, while similar to the batch-processing pipeline, is specifically designed to handle real-time data flows. It utilizes the same datasets -**geo**, **pin**, and **user**- and is composed of several distinct layers, each playing a crucial role in the streaming lifecycle:
+* **Producer/Data Source**: serving as the data's origin, the producer in the stream-processing pipeline emulates a real-time data source. It continuously generates streaming data for **geo**, **pin**, and **user** datasets, simulating a live environment where data is consttantly being produced and collected.
+* **Ingestion**: This layer is the first point of contact for the streaming data. It is responsible for efficiently ingesting the data produced by the producer. Key in this layer is the ability to handle high-velocity data streams, ensuring that the data is captured accurately, ready for the next stages of processing.
+* **Databricks Spark Streaming**: At the heart of our stream-processing pipeline is the Databricks Spark Streaming layer. This layer leverages Apache Spark's capabilities to process streaming data in real time. It initiates a continuous data stream, applies necessary transformations to the incoming data, and prepares  it for storage. This step is crucial for converting raw streaming data into a format that is more suitable for analysis and querying.
+* **Storage**: The transformed, query-ready data is then stored in this layer in a format that is optimized for quick data retrieval.
+
+#### Producer
+In our stream-processing pipeline, the producer plays a crucial role by emulating a continuous data source. Similar to the batch-processing setup, the same data is sourced from an external RDS database provided by the bootcamp. The streaming data is handled by [user_posting_emulation_streaming.py](https://github.com/prg48/pinterest-data-pipeline/blob/main/emulation-scripts/user_posting_emulation_streaming.py) script, fetching **geo**, **pin**, and **user** data and streaming it to the **API Gateway** in the ingestion layer, one record at a time.
+
+* **Preparing data for transmission**: The **API Gateway** requires the data to be formatted in a specific JSON payload structure, suitable for posting records to **Kinesis Data Streams**. This formatting is managed by **create_post_payload(data, partition_key)** function within our script. The function ensures that each data record is structured as per the guidelines outlined in the [Kinesis Data Streams API documentation](https://docs.aws.amazon.com/pdfs/kinesis/latest/APIReference/kinesis-api.pdf).
+
+#### Ingestion
+The ingestion layer plays a pivotal role in our stream-processing data pipeline, ensuring real-time data from the producer is reliably captured and made ready for further processing. This layer utilizes **two key AWS services**:
+
+* **API Gateway**: Mirroring its role in the batch-processing pipeline, the API Gateway here acts as the primary entry point. Its main function is to serve as a conduit to the **Kinesis DataStreams**' REST API, where the streaming data is managed. To achieve this, we have configured the API Gateway to function as a [Kinesis proxy](https://docs.aws.amazon.com/apigateway/latest/developerguide/integrating-api-with-aws-services-kinesis.html). This setup includes various endpoints that facilitates operations such as **retrieving streams**, **deleting streams**, **posting records**, and **iterating over streams with shard iterators**.
+
+* **Kinesis DataStreams**: Kinesis DataStreams is where the streaming data, produced by the producer, is ultimately stored for subsequent processing. It receives data from the **API Gateway** and segregates it into three distinct streams: **geo**, **pin**, and **user**. Each stream corresponds to the different data from streamed by the producer, ensuring organized and efficient data handling.
+
+#### Databricks spark processing & Storage
+In the final layer of our stream-processing data pipeline, the transformation of data is efficiently handles in Databricks, leveraging the capabilities of **Spark Structured Streaming**. We utilize three distinct notebooks to process the data streams from **Kinesis DataStreams**. Each notebook is responsible for streaming, transforming, and subsequently storing the data:
+
+* [kinesis_geo_data_stream_processing.ipynb](https://github.com/prg48/pinterest-data-pipeline/blob/main/databricks-notebooks/stream-processing/kinesis_geo_data_stream_processing.ipynb.ipynb) for the **geo** data stream.
+* [kinesis_pin_data_stream_processing.ipynb](https://github.com/prg48/pinterest-data-pipeline/blob/main/databricks-notebooks/stream-processing/kinesis_pin_data_stream_processing.ipynb.ipynb) for the **pin** data stream,
+* [kinesis_user_data_stream_processing.ipynb](https://github.com/prg48/pinterest-data-pipeline/blob/main/databricks-notebooks/stream-processing/kinesis_user_data_stream_processing.ipynb.ipynb) for the **user** data stream.
+
+The transformations applied to these notebooks are similar to those performed in the [batch processing transformation](#mwaa-orchestration) notebooks, ensuring consistency across our data processing approaches. After the data is transformed, it is stored in a **S3 storage** in **delta tables parquet** format, organized into respective sub-buckets for **geo**, **pin**, and **user** data. This storage format is optimized for easy retrieval, making the data readily available for querying and other downstream analytical tasks.
+
+### Queries
+The majority of our data analysis focused on the **Transformed delta tables** bucket, which contains data processed through the [batch-processing data pipeline](#batch-processing). Detailed insights were derived by running a series of queries against this data, all of which are documented in the [queries.ipynb](https://github.com/prg48/pinterest-data-pipeline/blob/main/databricks-notebooks/queries/queries.ipynb) notebook.
+
+These queries were executed within the Databricks environment, utilizing both **PySpark** and **Spark SQL** to inteact with and analyze the data. This approach allows us to leverage the powerful analytical abilities of Spark, enabling efficient processing and insightful results.
+
+Below are some examples of the queries that were performed, along with their respective results:
+
+#### Most popular category each year
+```python
+# create a window function partitioned by post_year and ordered by descending order
+window = Window.partitionBy("post_year").orderBy(F.desc("category_count"))
+
+# join df_pin and df_geo and find the most popular category each year
+popular_category_each_year = (
+    df_pin.join(df_geo, on=df_pin.ind == df_geo.ind, how="inner")
+    .withColumn("post_year", F.year(F.col("timestamp")))
+    .select(F.col("post_year"), F.col("category"))
+    .groupBy("post_year", "category").agg(F.count("*").alias("category_count"))
+    .withColumn("rank", F.rank().over(window))
+    .filter(F.col("rank") == 1)
+    .drop(F.col("rank"))
+)
+
+popular_category_each_year.show()
+```
+
+results:
+| post_year | category   | category_count |
+|-----------|------------|----------------|
+| 2017      | home-decor | 42             |
+| 2018      | christmas  | 210            |
+| 2019      | christmas  | 205            |
+| 2020      | christmas  | 191            |
+| 2021      | education  | 200            |
+| 2022      | christmas  | 171            |
+
+#### Most popular category for different age groups
+```sql
+%sql
+CREATE OR REPLACE TEMPORARY VIEW age_group_table AS
+SELECT ind, age, 
+        CASE
+          WHEN age BETWEEN 18 AND 24 THEN "18-24"
+          WHEN age BETWEEN 25 AND 35 THEN "25-35"
+          WHEN age BETWEEN 36 AND 50 THEN "36-50"
+          ELSE "+50"
+        END AS age_group
+ FROM view_user;
+
+CREATE OR REPLACE TEMPORARY VIEW age_group_count_table AS
+SELECT category, 
+        age_group, 
+        COUNT(*) AS category_count,
+        ROW_NUMBER() OVER (PARTITION BY age_group ORDER BY COUNT(*) DESC) as rank
+FROM view_pin
+INNER JOIN age_group_table ON view_pin.ind = age_group_table.ind
+GROUP BY age_group, category;
+
+SELECT age_group, category, category_count
+FROM age_group_count_table
+WHERE rank = 1;
+```
+
+results:
+| age_group | category  | category_count |
+|-----------|-----------|----------------|
+| +50       | vehicles  | 114            |
+| 18-24     | tattoos   | 615            |
+| 25-35     | christmas | 321            |
+| 36-50     | vehicles  | 215            |
+
+#### Median follower count of users based on their joining year
+```python
+median_follower_count_each_year = (
+    df_pin.join(df_user, "ind", "inner")
+    .withColumn("post_year", F.year(F.col("date_joined")))
+    .select("post_year", "follower_count")
+    .dropna("any")
+    .withColumn(
+        "rank",
+        F.row_number().over(Window.partitionBy("post_year").orderBy(F.asc("follower_count")))
+    )
+    .withColumn(
+        "total",
+        F.count("follower_count").over(Window.partitionBy("post_year"))
+    )
+    .filter(
+        (F.col("rank") == F.col("total")/2) | (F.col("rank") == (F.col("total")+1)/2)
+    )
+    .select("post_year", "follower_count")
+    .withColumnRenamed("follower_count", "median_follower_count")
+)
+
+median_follower_count_each_year.show()
+```
+
+results:
+| post_year | median_follower_count |
+|-----------|-----------------------|
+| 2015      | 160000                |
+| 2016      | 20000                 |
+| 2017      | 4000                  |
+
+#### Median follower count of users based on their joining year and age group
+```sql
+%sql
+WITH age_grouped AS (
+  SELECT *,
+        CASE 
+          WHEN age BETWEEN 18 AND 24 THEN '18-24'
+          WHEN age BETWEEN 25 AND 35 THEN '25-35'
+          WHEN age BETWEEN 36 AND 50 THEN '36-50'
+          ELSE '+50'
+        END AS age_group,
+        YEAR(date_joined) AS post_year
+  FROM view_user u
+  INNER JOIN view_pin p
+  ON u.ind = p.ind
+  WHERE follower_count IS NOT NULL
+),
+
+ranked_total_data AS (
+  SELECT *,
+        row_number() OVER (PARTITION BY post_year, age_group ORDER BY follower_count ASC) AS rank,
+        COUNT(follower_count) OVER (PARTITION BY post_year, age_group) AS total
+  FROM age_grouped
+)
+
+SELECT post_year, age_group, follower_count AS median_follower_count
+FROM ranked_total_data
+WHERE rank = total/2 OR rank = (total+1)/2
+```
+
+results:
+| post_year | age_group | median_follower_count |
+|-----------|-----------|-----------------------|
+| 2015      | +50       | 11000                 |
+| 2015      | 18-24     | 375000                |
+| 2015      | 25-35     | 37000                 |
+| 2015      | 36-50     | 22000                 |
+| 2016      | +50       | 3000                  |
+| 2016      | 18-24     | 46000                 |
+| 2016      | 25-35     | 24000                 |
+| 2016      | 36-50     | 9000                  |
+| 2017      | +50       | 3000                  |
+| 2017      | 18-24     | 7000                  |
+| 2017      | 25-35     | 4000                  |
+| 2017      | 36-50     | 3000                  |
+
 ### References
 * [Kafka REST proxy API documentation](https://docs.confluent.io/platform/current/kafka-rest/api.html)
 * [Setup a proxy integration with a proxy resource in API Gateway](https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-set-up-simple-proxy.html)
