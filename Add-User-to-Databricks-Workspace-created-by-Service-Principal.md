@@ -6,7 +6,7 @@ Welcome to the **Add User to Databricks Workspace created by Service Principal**
 | :------------------------------------------------: |
 | Locate workspaces                            |
 
-* Locate your workspace created by your **Service Pricipal** in the **Workspaces** tab and click on it.
+* Log in to your databricks console and locate your workspace created by your **Service Pricipal** in the **Workspaces** tab and click on it.
 
 | ![Add permissions button](https://github.com/prg48/pinterest-data-pipeline/blob/main/images/add-user-to-db-wrkspace/2-add-permission-button.jpg) |
 | :------------------------------------------------: |
