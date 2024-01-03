@@ -8,7 +8,7 @@ Welcome to the **Setting up Databricks Service Principal with OAuth** wiki! This
 
 * Log in to your Databricks account and locate **User Management**. Then click on the **Service Principal** tab on the top and click on **Add service Principal**. Name your Service Principal, then add.
 
-| ![giving admin role to service principal](https://github.com/prg48/pinterest-data-pipeline/blob/main/images/databricks-service-principal/1-add-service-principal.jpg) |
+| ![giving admin role to service principal](https://github.com/prg48/pinterest-data-pipeline/blob/main/images/databricks-service-principal/2-give-admin-role.jpg) |
 | :------------------------------------------------: |
 | Granting Admin role to Service Principal                              |
 
