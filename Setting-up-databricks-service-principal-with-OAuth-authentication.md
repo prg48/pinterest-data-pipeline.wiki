@@ -18,7 +18,7 @@ Welcome to the **Setting up Databricks Service Principal with OAuth** wiki! This
 | :------------------------------------------------: |
 | Granting Access button                             |
 
-| ![give user role to service principal](https://github.com/prg48/pinterest-data-pipeline/blob/main/images/databricks-service-principal/3-grant-access-button.jpg) |
+| ![give user role to service principal](https://github.com/prg48/pinterest-data-pipeline/blob/main/images/databricks-service-principal/4-give-user-permission.jpg) |
 | :------------------------------------------------: |
 | Give user role to Service Principal                            |
 
